@@ -432,7 +432,8 @@ node scripts/fleet-eval.js run --target-lane stub --target-model stub-fixed \
 ## Out of scope
 
 Self-improvement loops (autoresearch-style nightly edit → evaluate) build on this
-gate and get their own issue. Dashboards, hosted evaluation services and model
+gate and get their own issue. Every such loop must follow the
+[improvement loop contract](improvement-loop-contract.md) (ccc-node#2996). Dashboards, hosted evaluation services and model
 speed/price benchmarks are out of scope.
 
 ## Running the validator
