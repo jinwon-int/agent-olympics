@@ -27,8 +27,8 @@ repository already has (`ajv`, `ajv-formats`).
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
 | 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | this PR — renderer only; the gated `skill-select` items still carry their own candidate list |
-| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: this PR · 4e-2 lock in fleet-skills, 4e-3 private items, 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
-| 4f | Enforcement: required check, branch protection, Wiki numbers | design (see [Enforcement](#enforcement-slice-4f)) — ccc-node observation ended 2026-12-07 with result code 0; fleet-skills waits for 4e and its own two weeks |
+| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: done (#341) · 4e-2 lock in fleet-skills, 4e-3 private items, 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
+| 4f | Enforcement: required check, branch protection, Wiki numbers | ccc-node: done — `fleet-eval-gate` required on `main` since 2026-12-07 10:59 KST (ccc-node#3046, Wiki TM-4826). fleet-skills: no per-PR gate; see [Scope](#scope) |
 | 5 | [Capability set](#capability-set): 35 harder items kept apart from the gated Q-set, with a passing and a failing stub output per item | done (#333), never gated. First measured run 2026-11-25: 34 of 35 items passed 3/3; the one failure was an item defect, fixed as v2 |
 
 ## Layout
@@ -401,10 +401,20 @@ after an operator recorded a run: 3 h 39 min (#2952), 4 h 35 min (#2973) and
 
 ### Scope
 
-- **ccc-node now.** Its observation is complete.
-- **fleet-skills later.** Slice 4e (lock, baseline, `continue-on-error` job) is
-  not started. fleet-skills is enforced only after 4e lands and records its own
-  two weeks with the same three conditions.
+- **ccc-node now.** Its observation is complete. Enforced since 2026-12-07
+  10:59 KST: `fleet-eval-gate` is the eighth required context on `main`
+  (ccc-node#3046 declared it; the live protection change followed with owner
+  approval).
+- **fleet-skills: no per-PR model gate.** The owner decided on 2026-11-25 (4e-0,
+  [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761))
+  that automatic promotion PRs are not blocked per PR; `main` is measured
+  periodically instead (4e-4), with model-free checks on every PR and an
+  informational job on human-authored PRs (4e-5). What enforcement means for
+  fleet-skills — for example pausing promotion after a periodic `fail` — is
+  decided in 4e-6 after that measurement has been observed. The three
+  conditions above apply to ccc-node only. (An earlier version of this section
+  said fleet-skills would get the same per-PR gate after two weeks; that
+  predated reading the 4e-0 decision and was wrong.)
 - agent-olympics itself is not a caller and gets no gate.
 
 ### What a required `fleet-eval-gate` blocks
