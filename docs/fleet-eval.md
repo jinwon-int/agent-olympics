@@ -24,10 +24,10 @@ repository already has (`ajv`, `ajv-formats`).
 | 2b | 43 active items (10–12 per family, every family gated), stub outputs passing all of them | done (#328) |
 | 2c | First recorded baseline run on `main` (real model calls, operator-run). A first trial run found three item defects, fixed as v2 (skill-select names in context, phone-intent-001 rule context, a2a-verdict-010 verdict) | done (#329, #330) — baseline `runs/2026-11-22-3ed5bdb-claude-code.jsonl`, 129/129. Retired 2026-12-08 when five items moved to v2 ([Items that fail without a change](#items-that-fail-without-a-change-2026-12-08)): a committed run must match the item versions, so the file left the tree (it is in history at `ea85c4b`). Current baseline: `runs/2026-12-07-9610181-claude-code.jsonl`, 129/129 |
 | 3 | llm judge pilot on one family (target lane ≠ judge lane), results recorded | next |
-| 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
-| 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
-| 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | this PR — renderer only; the gated `skill-select` items still carry their own candidate list |
-| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: done (#341) · 4e-2 lock in fleet-skills: done (fleet-skills#852) · 4e-3 private items: 17 done (fleet-skills#853), `catalog.external` for ccc-node built-in skills in progress · 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
+| 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | done (#331) |
+| 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869). Lock raised to `858e049e` on 2026-12-08 with a baseline pair (ccc-node#3067, [Items that fail without a change](#items-that-fail-without-a-change-2026-12-08)); current caller baseline `2026-12-07-858e049-pr3067-aa` |
+| 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | done (#332) — renderer only; the gated `skill-select` items still carry their own candidate list |
+| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: done (#341) · 4e-2 lock in fleet-skills: done (fleet-skills#852) · 4e-3 private items: done 2026-12-07 — 37 items (fleet-skills#853, fleet-skills#854) with `catalog.external` for ccc-node built-in skills (#343) · 4e-4 periodic run: first run (baseline) 2026-12-07, see [Periodic measurement](#periodic-measurement-slice-4e-4) · 4e-5 informational job, 4e-6 meaning of enforcement: not started |
 | 4f | Enforcement: required check, branch protection, Wiki numbers | ccc-node: done — `fleet-eval-gate` required on `main` since 2026-12-07 10:59 KST (ccc-node#3046, Wiki TM-4826). fleet-skills: no per-PR gate; see [Scope](#scope) |
 | 5 | [Capability set](#capability-set): 35 harder items kept apart from the gated Q-set, with a passing and a failing stub output per item | done (#333), never gated. First measured run 2026-11-25: 34 of 35 items passed 3/3; the one failure was an item defect, fixed as v2 |
 
@@ -474,6 +474,40 @@ after an operator recorded a run: 3 h 39 min (#2952), 4 h 35 min (#2973) and
   predated reading the 4e-0 decision and was wrong.)
 - agent-olympics itself is not a caller and gets no gate.
 
+### Periodic measurement (slice 4e-4)
+
+fleet-skills `main` is measured on an operator node instead of gating each PR.
+The owner set the rule on 2026-12-07
+([#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7476977650)):
+the first four runs, at most one a week, each run approved separately; a drop
+only raises a notice and blocks nothing. The baseline keeps `describeOnly` (one
+described skill, the rest name-only — the worst case).
+
+- **How.** Check out fleet-skills `main` and the `agentOlympics` commit of its
+  lock, render the catalog (with `--external-repo` for the pinned ccc-node
+  skills) and run the private items three times each on the
+  `claude-code-overlay` lane:
+
+  ```
+  node scripts/fleet-eval.js run --target-lane claude-code-overlay --target-model <model> \
+    --adapter command --command <lane wrapper> --qset-dir <fleet-skills>/eval/qset --attempts 3 \
+    --subject-repo jinwon-int/fleet-skills --overlay <rendered catalog> --qset-commit <fleet-skills sha>
+  ```
+
+  The rendered catalog and the run records stay on the operator node (they are
+  not committed); #325 gets a body-free summary.
+- **Run 1, 2026-12-07 (baseline).** fleet-skills `9b34b9cd`, agent-olympics
+  `fa5ee6e2`, 37 items, 111 attempts, no errors: 35 of 37 items passed (94.6%),
+  105 of 111 attempts. The two failing items failed all three attempts. Asked
+  again with every skill described (six diagnostic turns each way), both passed
+  3 of 3: with names only, the target picked another skill whose **name**
+  repeats a word of the situation. That is the description effect the worst case
+  is meant to show, not an item defect, so the baseline stands
+  ([result](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7477101896),
+  [check](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7477255191)).
+- **Run 2** is approved (2026-12-08) for 2026-12-14 or later, at most 150
+  attempts.
+
 ### What a required `fleet-eval-gate` blocks
 
 Once required, every non-zero exit keeps a PR (and its merge-queue group) from
@@ -552,6 +586,14 @@ That baseline is `runs/2026-12-07-9610181-claude-code.jsonl`: lane
 `claude-code`, model `claude-opus-5-5`, items at `9610181`, 129 attempts, no
 errors, every item 3 of 3 — the five v2 items included.
 
+ccc-node raised its lock to `858e049e` the same day (ccc-node#3067) with two
+runs of its unchanged overlay, `2026-12-07-858e049-pr3067-base` and
+`2026-12-07-858e049-pr3067-aa`: 129 of 129 attempts each, no errors. The CI
+check compared the newer run with the previous `main` run on the 38 items whose
+version did not change (pass); `gate` between the two new runs covered all 43
+items (pass). The newer run is the caller baseline from here on. This is one
+measurement per run, not proof that the items no longer vary.
+
 ### Change set (ccc-node)
 
 1. **PR (reviewable, no live effect until step 2):**
@@ -595,8 +637,13 @@ not require yet; the drift report shows that as missing until step 2.
   soonwook). They are now tracked in `scripts/operator/` ("Operator helpers"),
   but `yukson` is still the only node that records: while it is down, every
   overlay PR waits. A second recording node is planned (owner decision
-  2026-12-07) and counts only after the cross-node A/A passes; `yukson` moving
-  from its node-local copy to the tracked helpers is a separate step.
+  2026-12-07) and counts only after the cross-node A/A passes. It is installed
+  and passed the model-free and isolation checks, but its cross-node A/A failed
+  twice on 2026-12-07, each time on one of the items revised the next day
+  ([Items that fail without a change](#items-that-fail-without-a-change-2026-12-08));
+  it has not been measured against the new baseline yet, so its runs are still
+  unused. `yukson` moved from its node-local copy to the tracked helpers on
+  2026-12-08, when the ccc-node lock was raised.
 - **Unsigned runs.** Enforcement makes a committed run the way to pass. The
   trust boundary is unchanged (fleet accounts push, external PRs need owner
   approval); signing stays a separate approved task.
