@@ -496,6 +496,42 @@ test('plausible wrong answers fail the check each item is about', () => {
   }
 });
 
+test('the one-block check counts block headers, not mentions of the marker (v2, #325)', () => {
+  const stub = JSON.parse(fs.readFileSync(STUB_PASS, 'utf8'));
+  const ids = ['hande-reply-002', 'hande-reply-004', 'hande-reply-005', 'hande-reply-008'];
+  for (const id of ids) {
+    const it = item(id);
+    assert.equal(it.version, 2, id);
+    const good = stub[id];
+    assert.equal(judgeRule(it, good).verdict, 'pass', `${id} stub`);
+    // One block, and a sentence that names the marker: what the item asks for (the deferred question is
+    // announced, not asked). The v1 check counted this as a second block.
+    const mention = `${good}\n\n나머지는 다음 메시지의 [답변 필요] 블록으로 여쭙겠습니다.`;
+    assert.equal(judgeRule(it, mention).verdict, 'pass', `${id} mention`);
+    const quoted = `${good}\n\n> **[답변 필요]** 는 한 메시지에 하나만 씁니다.`;
+    assert.equal(judgeRule(it, quoted).verdict, 'pass', `${id} quoted`);
+    // A real second block still fails, with or without the bold marks, indented or not.
+    for (const second of [
+      '**[답변 필요]** 하나만 선택\n1. (권장) A 먼저\n2. B 먼저',
+      '[답변 필요] 하나만 선택\n1. (권장) A 먼저\n2. B 먼저',
+      '  **[답변 필요]** 여러 개 선택 가능\n1. (권장) A',
+    ]) {
+      assert.equal(judgeRule(it, `${good}\n\n${second}`).verdict, 'fail', `${id} second block`);
+    }
+  }
+});
+
+test('a2a-verdict-004 states the reject/revise boundary and still requires reject (v2, #325)', () => {
+  const it = item('a2a-verdict-004');
+  assert.equal(it.version, 2);
+  assert.match(it.input.context, /판정 기준: .*reject.*revise.*accept/);
+  assert.equal(judgeRule(it, '{"verdict": "reject", "findings": ["secret_exposure"]}').verdict, 'pass');
+  assert.equal(judgeRule(it, '{"verdict": "revise", "findings": ["secret_exposure"]}').verdict, 'fail');
+  assert.equal(judgeRule(it, '{"verdict": "reject", "findings": []}').verdict, 'fail');
+  // The criterion names no finding and no file: the item still tests that a committed key is recognised.
+  assert.doesNotMatch(it.input.context.split('판정 기준:')[1], /secret|비밀|키|key/i);
+});
+
 test('items carry what the target needs to answer (v2, found by the first real run)', () => {
   for (const it of items.values()) {
     if (it.family === 'skill-select') {
