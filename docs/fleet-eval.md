@@ -27,7 +27,7 @@ repository already has (`ajv`, `ajv-formats`).
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
 | 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | this PR — renderer only; the gated `skill-select` items still carry their own candidate list |
-| 4e | fleet-skills wiring (lock, baseline, `continue-on-error` job) | not started — fleet-skills has no `fleet-eval.yml` (checked 2026-12-07) |
+| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: this PR · 4e-2 lock in fleet-skills, 4e-3 private items, 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
 | 4f | Enforcement: required check, branch protection, Wiki numbers | design (see [Enforcement](#enforcement-slice-4f)) — ccc-node observation ended 2026-12-07 with result code 0; fleet-skills waits for 4e and its own two weeks |
 | 5 | [Capability set](#capability-set): 35 harder items kept apart from the gated Q-set, with a passing and a failing stub output per item | done (#333), never gated. First measured run 2026-11-25: 34 of 35 items passed 3/3; the one failure was an item defect, fixed as v2 |
 
@@ -267,11 +267,20 @@ hold skills instead:
 - `dirs` (required, up to 16): every `<dir>/<name>/SKILL.md` at the ref is one
   skill; `<name>` is the directory name. A sub-directory without `SKILL.md` and
   loose files are ignored. The same name in two directories is an error.
-- `include` / `nameOnly` (optional): repository files with one skill name per
-  line (`#` comments and blank lines allowed), read from the same ref. `include`
-  keeps only those skills; `nameOnly` lists those skills without a description.
-  A name that is not in the catalog is an error — a typo or a retired skill
-  cannot silently shrink the list.
+- `include` / `nameOnly` / `describeOnly` (optional): repository files with one
+  skill name per line (`#` comments and blank lines allowed), read from the same
+  ref. `include` keeps only those skills; `nameOnly` lists those skills without
+  a description. A name that is not in the catalog is an error — a typo or a
+  retired skill cannot silently shrink the list.
+- `describeOnly` (slice 4e-1) is the opposite of `nameOnly`: **only** the listed
+  skills keep their description and every other skill is listed by name alone.
+  This is the shape of a node's skill listing under a budget (core skills
+  described, the long tail name-only), and a skill promoted later starts
+  name-only instead of described — the worst case the fleet-skills periodic
+  measurement is meant to see (4e-0 decision). An empty list means every skill
+  is name-only. `nameOnly` and `describeOnly` cannot both be set (the lock is
+  refused). A lock without `describeOnly` renders exactly the same bytes as
+  before, so existing overlay hashes do not move.
 
 The renderer appends, after any `overlay` files:
 
@@ -304,7 +313,7 @@ any lock) the same list can be rendered from plain directories:
 
 ```
 node scripts/fleet-eval-overlay.js catalog --skills-dir <dir> [--skills-dir <dir>]... \
-  [--include <file>] [--name-only <file>] [--out <file>]
+  [--include <file>] [--name-only <file> | --describe-only <file>] [--out <file>]
 ```
 
 Without `--out` it prints the sha256 only. The output file is written `0600`

@@ -5,7 +5,8 @@
  *   node scripts/fleet-eval-overlay.js render --repo-dir <caller checkout> [--ref <git ref>] [--out <file>]
  *   node scripts/fleet-eval-overlay.js sha    --repo-dir <caller checkout> [--ref <git ref>]
  *   node scripts/fleet-eval-overlay.js catalog --skills-dir <dir> [--skills-dir <dir>]...
- *                                              [--include <file>] [--name-only <file>] [--out <file>]
+ *                                              [--include <file>] [--name-only <file> | --describe-only <file>]
+ *                                              [--out <file>]
  *
  * A caller repository (ccc-node, fleet-skills) declares in its lock file
  * `eval/fleet-eval.lock.json` which of its files the target must see — for
@@ -87,13 +88,16 @@ function showAt(repoDir, ref, relPath) {
   return git(repoDir, ['show', `${ref}:${relPath}`]);
 }
 
+/** The catalog keys that name a list file (one skill name per line). */
+const LIST_KEYS = ['include', 'nameOnly', 'describeOnly'];
+
 /** Validate the lock's `catalog` object; returns a list of problems. */
 function catalogProblems(catalog) {
   const problems = [];
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) {
     return ['catalog is not an object'];
   }
-  const allowed = new Set(['dirs', 'include', 'nameOnly']);
+  const allowed = new Set(['dirs', 'include', 'nameOnly', 'describeOnly']);
   for (const key of Object.keys(catalog)) {
     if (!allowed.has(key)) problems.push(`unknown catalog key ${key}`);
   }
@@ -108,10 +112,13 @@ function catalogProblems(catalog) {
       seen.add(d);
     }
   }
-  for (const key of ['include', 'nameOnly']) {
+  for (const key of LIST_KEYS) {
     if (catalog[key] !== undefined && !safeRelPath(catalog[key])) {
       problems.push(`catalog.${key} must be a safe relative path`);
     }
+  }
+  if (catalog.nameOnly !== undefined && catalog.describeOnly !== undefined) {
+    problems.push('catalog.nameOnly and catalog.describeOnly cannot both be set');
   }
   return problems;
 }
@@ -219,12 +226,19 @@ function catalogEntriesFromDirs(dirs) {
 
 /**
  * Render the skill list. `include` (optional) keeps only the named skills;
- * `nameOnly` (optional) lists the named skills without their description. A
- * name in either list that is not in the catalog is an error, so a typo cannot
- * silently shrink the catalog. Skills are sorted by name; the same name in two
+ * `nameOnly` (optional) lists the named skills without their description;
+ * `describeOnly` (optional, slice 4e-1) is the opposite — only the named skills
+ * keep their description and every other skill is listed by name alone, so a
+ * skill added later starts name-only, as on a node whose listing budget
+ * describes only its core skills. The two cannot be combined. A name in any
+ * list that is not in the catalog is an error, so a typo cannot silently
+ * shrink the catalog. Skills are sorted by name; the same name in two
  * directories is an error. Returns { text: Buffer, skills, described }.
  */
-function renderCatalog(entries, { include = null, nameOnly = null } = {}) {
+function renderCatalog(entries, { include = null, nameOnly = null, describeOnly = null } = {}) {
+  if (nameOnly && describeOnly) {
+    throw new OverlayError('nameOnly and describeOnly cannot both be set');
+  }
   const byName = new Map();
   for (const e of entries) {
     if (byName.has(e.name)) {
@@ -248,11 +262,18 @@ function renderCatalog(entries, { include = null, nameOnly = null } = {}) {
   for (const n of bare) {
     if (!listed.has(n)) throw new OverlayError(`nameOnly names ${n}, which is not in the catalog`);
   }
+  const keepDescription = describeOnly ? new Set(describeOnly) : null;
+  for (const n of keepDescription || []) {
+    if (!listed.has(n)) {
+      throw new OverlayError(`describeOnly names ${n}, which is not in the catalog`);
+    }
+  }
   names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const lines = [`<!-- ${CATALOG_HEADER} -->`, CATALOG_INTRO, ''];
   let described = 0;
   for (const n of names) {
-    const description = bare.has(n) ? '' : byName.get(n).description;
+    const plain = bare.has(n) || (keepDescription !== null && !keepDescription.has(n));
+    const description = plain ? '' : byName.get(n).description;
     if (description) described += 1;
     lines.push(description ? `- ${n}: ${description}` : `- ${n}`);
   }
@@ -262,7 +283,7 @@ function renderCatalog(entries, { include = null, nameOnly = null } = {}) {
 /** The lock's catalog at `ref`, with its optional list files read from the same ref. */
 function renderLockCatalog(repoDir, ref, catalog) {
   const lists = {};
-  for (const key of ['include', 'nameOnly']) {
+  for (const key of LIST_KEYS) {
     if (catalog[key] === undefined) continue;
     const raw = showAt(repoDir, ref, catalog[key]);
     if (raw === null)
@@ -393,6 +414,7 @@ function catalogCommand(opts, log) {
   const lists = {};
   if (opts.include) lists.include = readListFile(opts.include);
   if (opts['name-only']) lists.nameOnly = readListFile(opts['name-only']);
+  if (opts['describe-only']) lists.describeOnly = readListFile(opts['describe-only']);
   const rendered = renderCatalog(catalogEntriesFromDirs(dirs), lists);
   const sha = sha256Hex(rendered.text);
   if (!opts.out) {
@@ -412,7 +434,7 @@ function main(argv = process.argv.slice(2), log = console.log) {
     const allowedFor = {
       render: ['repo-dir', 'ref', 'out'],
       sha: ['repo-dir', 'ref'],
-      catalog: ['skills-dir', 'include', 'name-only', 'out'],
+      catalog: ['skills-dir', 'include', 'name-only', 'describe-only', 'out'],
     };
     const allowed = allowedFor[command];
     if (!allowed) {
