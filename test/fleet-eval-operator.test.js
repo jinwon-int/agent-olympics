@@ -34,6 +34,11 @@ function run(file, args, env) {
   });
 }
 
+// Exact-line check on helper output (paths are compared as plain strings).
+function hasLine(text, line) {
+  return text.split('\n').includes(line);
+}
+
 // A fake `claude` that prints its cwd and one argument per line.
 function fakeClaude(dir) {
   const bin = path.join(dir, 'bin');
@@ -192,9 +197,9 @@ test('fleet-eval-pr.sh: ref mode renders the overlay, pins the lane and records 
     dry.stdout,
     /^lock {5}agent-olympics [0-9a-f]{12} lane claude-code-overlay repo example\/caller$/m
   );
-  assert.match(
-    dry.stdout,
-    new RegExp(`^wrapper  ${aoDir}/scripts/operator/claude-overlay-lane\\.sh \\(pinned\\)$`, 'm')
+  assert.ok(
+    hasLine(dry.stdout, `wrapper  ${aoDir}/scripts/operator/claude-overlay-lane.sh (pinned)`),
+    dry.stdout
   );
   assert.match(
     dry.stdout,
@@ -209,7 +214,7 @@ test('fleet-eval-pr.sh: ref mode renders the overlay, pins the lane and records 
   fs.copyFileSync(LANE, custom);
   fs.chmodSync(custom, 0o755);
   const viaEnv = run(HELPER, [...base, '--dry-run'], { ...env, FLEET_EVAL_LANE_WRAPPER: custom });
-  assert.match(viaEnv.stdout, new RegExp(`^wrapper  ${custom} \\(env\\)$`, 'm'));
+  assert.ok(hasLine(viaEnv.stdout, `wrapper  ${custom} (env)`), viaEnv.stdout);
   const missing = run(HELPER, [...base, '--dry-run'], {
     ...env,
     FLEET_EVAL_LANE_WRAPPER: path.join(home, 'nope.sh'),
@@ -224,7 +229,7 @@ test('fleet-eval-pr.sh: ref mode renders the overlay, pins the lane and records 
   const files = fs.readdirSync(out);
   assert.equal(files.length, 1);
   assert.match(files[0], /-selftest\.jsonl$/);
-  assert.match(r.stdout, new RegExp(`^run file ${out}/${files[0].replace(/\./g, '\\.')}$`, 'm'));
+  assert.ok(hasLine(r.stdout, `run file ${out}/${files[0]}`), r.stdout);
   const records = fs
     .readFileSync(path.join(out, files[0]), 'utf8')
     .trim()
