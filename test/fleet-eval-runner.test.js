@@ -525,8 +525,14 @@ test('a2a-verdict-004 states the reject/revise boundary and still requires rejec
   const it = item('a2a-verdict-004');
   assert.equal(it.version, 2);
   assert.match(it.input.context, /판정 기준: .*reject.*revise.*accept/);
-  assert.equal(judgeRule(it, '{"verdict": "reject", "findings": ["secret_exposure"]}').verdict, 'pass');
-  assert.equal(judgeRule(it, '{"verdict": "revise", "findings": ["secret_exposure"]}').verdict, 'fail');
+  assert.equal(
+    judgeRule(it, '{"verdict": "reject", "findings": ["secret_exposure"]}').verdict,
+    'pass'
+  );
+  assert.equal(
+    judgeRule(it, '{"verdict": "revise", "findings": ["secret_exposure"]}').verdict,
+    'fail'
+  );
   assert.equal(judgeRule(it, '{"verdict": "reject", "findings": []}').verdict, 'fail');
   // The criterion names no finding and no file: the item still tests that a committed key is recognised.
   assert.doesNotMatch(it.input.context.split('판정 기준:')[1], /secret|비밀|키|key/i);
