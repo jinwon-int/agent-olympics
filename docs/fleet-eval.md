@@ -27,7 +27,8 @@ repository already has (`ajv`, `ajv-formats`).
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
 | 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | this PR — renderer only; the gated `skill-select` items still carry their own candidate list |
-| 4e–4f | fleet-skills wiring, enforcement | next ([#325 design](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7086334122)) |
+| 4e | fleet-skills wiring (lock, baseline, `continue-on-error` job) | not started — fleet-skills has no `fleet-eval.yml` (checked 2026-12-07) |
+| 4f | Enforcement: required check, branch protection, Wiki numbers | design (see [Enforcement](#enforcement-slice-4f)) — ccc-node observation ended 2026-12-07 with result code 0; fleet-skills waits for 4e and its own two weeks |
 | 5 | [Capability set](#capability-set): 35 harder items kept apart from the gated Q-set, with a passing and a failing stub output per item | done (#333), never gated. First measured run 2026-11-25: 34 of 35 items passed 3/3; the one failure was an item defect, fixed as v2 |
 
 ## Layout
@@ -365,6 +366,126 @@ Signing runs needs a node key and is a separate, approved task.
 The workflow-level `paths:` filter is deliberately not used: once the check is
 required, a skipped workflow would leave its context unreported. The job always
 runs and reports `not_applicable` itself.
+
+## Enforcement (slice 4f)
+
+Design only. Nothing here changes a workflow or branch protection; each step
+below that does is its own reviewed PR or owner-approved operation.
+
+### Observation result (ccc-node, 2026-11-23 09:01 – 2026-12-07 09:00 KST)
+
+Tallied read-only by the operator node's scheduled job
+([#325 tally](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7467654636)):
+
+| | Value |
+|---|---|
+| `fleet-eval.yml` runs | 279 — `not_applicable` 269 · `candidate_needed` 4 · `pass` 6 |
+| ① judgement errors (exit 2, missing log) | 0 |
+| ② `fail` | 0 |
+| ③ `pass`/`fail` on a PR that changed the overlay | 3 PRs (ccc-node #2952, #2973, #3036), each also `pass` in `merge_group` |
+| Result code | `0` — the three enforcement conditions in the [observation criteria](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7088010444) hold |
+
+Each of the three overlay PRs first reported `candidate_needed`, then `pass`
+after an operator recorded a run: 3 h 39 min (#2952), 4 h 35 min (#2973) and
+32 min (#3036) from the first `candidate_needed` to the `pass`. The four
+`candidate_needed` results are the missing-run step, not regressions.
+
+### Scope
+
+- **ccc-node now.** Its observation is complete.
+- **fleet-skills later.** Slice 4e (lock, baseline, `continue-on-error` job) is
+  not started. fleet-skills is enforced only after 4e lands and records its own
+  two weeks with the same three conditions.
+- agent-olympics itself is not a caller and gets no gate.
+
+### What a required `fleet-eval-gate` blocks
+
+Once required, every non-zero exit keeps a PR (and its merge-queue group) from
+merging:
+
+| Status | Exit | Effect on a PR | Who clears it |
+|---|---|---|---|
+| `not_applicable` | 0 | none — the overlay did not change (most PRs, incl. dependency bots) | — |
+| `pass` | 0 | none | — |
+| `candidate_needed` | 1 | blocked until a run for the head overlay is added | operator node records a run (`fleet-eval-pr.sh`) |
+| `stale_run` | 1 | blocked; the PR or `main` changed the overlay after the run | operator records a new run |
+| `baseline_needed` | 1 | blocked; `main` has no run for its own overlay | operator records a baseline (should not happen after 4c) |
+| `fail` | 1 | blocked | see [A `fail`](#a-fail) |
+| input error | 2 | blocked; a run file was edited, renamed or deleted, or is malformed | PR author fixes the run files |
+
+In the merge queue the check runs on the group commit. If another PR changed
+an overlay file on `main` after the run was recorded, the group reports
+`stale_run` and the queue evicts the PR; it re-enters after a new run and a
+fresh exact-head approval. With about 1.5 overlay PRs a week this is expected
+to be rare.
+
+### A `fail`
+
+The gate keeps tolerance 0 (Gate rule 4). The A/A run showed one item
+(`hande-reply-008`) failing 1 of 3 attempts per run, so a single-item drop is
+possible without a real change.
+
+- **One re-record is allowed** when the only drop is a single item falling to
+  1 of 3. The failing run file stays committed in the PR (it is evidence), the
+  operator adds one new run, and the PR comment names both run ids. The
+  candidate is the newest added run, so the second run decides.
+- **Any other `fail`** — a second item, a second family, or a second failing
+  run — is a regression candidate. The PR is fixed or closed; it is not
+  re-recorded again.
+- The CI cannot enforce the one-retry limit: a PR branch can be rewritten to
+  drop the first run before merge. The limit rests on the same trust as the
+  runs themselves (see [What the check cannot prove](#what-the-check-cannot-prove)).
+  Raising the tolerance instead is a separate owner decision.
+
+### Change set (ccc-node)
+
+1. **PR (reviewable, no live effect until step 2):**
+   - `.github/workflows/fleet-eval.yml`: remove `continue-on-error: true`;
+     change the step summary heading from `(observation)` to `(enforced)`.
+   - `.github/required-checks.json`: add `{"context": "fleet-eval-gate",
+     "workflow": "fleet-eval.yml", "job_id": "fleet-eval-gate", "job_name":
+     "fleet-eval-gate"}`, keeping `strict: true` and app `15368`.
+   - `tests/test_ci_required_contexts.py`: add `fleet-eval-gate` to
+     `EXPECTED_CONTEXTS` and `fleet-eval.yml` to the workflow map in
+     `test_required_contexts_match_explicit_workflow_job_names` (without it
+     the manifest entry raises `KeyError`).
+   - `eval/README.md`: "required check" in place of the observation paragraph,
+     plus the `fail` rule above.
+2. **Protection update (owner approval, after the PR merges):** follow
+   ccc-node `docs/ci-governance.md` "Approved post-merge operation" — save the
+   `branches/main/protection` and ruleset `18203378` readbacks, update only
+   `required_status_checks` by adding `fleet-eval-gate` (app `15368`), keep
+   every other setting, then read both back and run
+   `python3 scripts/ccc_ci_check_drift.py --repo jinwon-int/ccc-node` (exit 0 =
+   manifest and live protection match).
+3. **Record the numbers:** Wiki roadmap TM-4444 ① row (Gate rule 5), with the
+   table above and the protection readback time.
+
+Between steps 1 and 2 the manifest lists a context that live protection does
+not require yet; the drift report shows that as missing until step 2.
+
+### Rollback
+
+- Protection: restore the saved `required_status_checks` readback (the seven
+  current contexts, `strict: true`). Do not touch reviews, admin settings or
+  the ruleset. Never disable branch protection to unblock a merge.
+- Source: a PR that restores `continue-on-error: true` and removes the manifest
+  entry.
+
+### Risks
+
+- **One recording node.** The overlay lane wrapper and `fleet-eval-pr.sh` exist
+  only on the operator node `yukson` (`~/.claude/state/fleet-eval/`); no other
+  node has them (checked 2026-12-07 on seoseo, gwakga, soonwook). While that
+  node is down, every overlay PR waits. Installing the lane on a second node is
+  a follow-up, not a precondition.
+- **Unsigned runs.** Enforcement makes a committed run the way to pass. The
+  trust boundary is unchanged (fleet accounts push, external PRs need owner
+  approval); signing stays a separate approved task.
+- **Model calls per overlay PR.** One run is 43 items × 3 attempts (about 15
+  minutes of model time); a re-record doubles it.
+- **Improvement loop.** The [improvement loop contract](improvement-loop-contract.md)
+  starts after this enforcement decision; it does not change this design.
 
 ## Capability set
 
