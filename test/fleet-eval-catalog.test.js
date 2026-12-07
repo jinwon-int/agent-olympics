@@ -483,3 +483,97 @@ test('catalog command renders installed skill dirs, with include and name-only l
   assert.equal(run([...args, '--ref', 'HEAD']).code, 2, 'unknown option for catalog');
   assert.equal(run(['--skills-dir', a, '--skills-dir', a]).code, 2, 'the same dir twice');
 });
+
+// ---- slice 4e-3: catalog.external (another repo's skill dirs at a pinned commit) ----
+
+function coreRepo(files = { 'skills/core-one/SKILL.md': skill('core-one', 'Use for core work.') }) {
+  const dir = tmpDir();
+  sh(dir, ['init', '-q', '-b', 'main']);
+  const sha = commit(dir, files);
+  return { dir, sha };
+}
+
+function externalLock(core, extra = {}) {
+  return {
+    ...LOCK,
+    catalog: {
+      dirs: ['skills'],
+      external: [{ repo: 'jinwon-int/core', ref: core.sha, dirs: ['skills'] }],
+      ...extra,
+    },
+  };
+}
+
+test('lock validates catalog.external entries', () => {
+  const sha = 'a'.repeat(40);
+  const ok = (external) =>
+    overlay.lockProblems({ ...LOCK, catalog: { dirs: ['skills'], external } });
+  assert.deepEqual(ok([{ repo: 'jinwon-int/core', ref: sha, dirs: ['skills'] }]), []);
+  assert.match(ok([]).join(';'), /non-empty list/);
+  assert.match(ok([{ repo: 'core', ref: sha, dirs: ['skills'] }]).join(';'), /<owner>\/<repo>/);
+  assert.match(ok([{ repo: 'a/b', ref: 'main', dirs: ['skills'] }]).join(';'), /40-hex/);
+  assert.match(ok([{ repo: 'a/b', ref: sha, dirs: ['../x'] }]).join(';'), /not safe/);
+  assert.match(
+    ok([{ repo: 'a/b', ref: sha, dirs: ['s'], extra: 1 }]).join(';'),
+    /unknown catalog.external key/
+  );
+  assert.match(
+    ok([
+      { repo: 'a/b', ref: sha, dirs: ['s'] },
+      { repo: 'a/b', ref: sha, dirs: ['t'] },
+    ]).join(';'),
+    /listed twice/
+  );
+});
+
+test("catalog.external adds the other repo's skills at its pinned commit", () => {
+  const core = coreRepo();
+  // a later commit in the core checkout must not leak into the render
+  commit(core.dir, { 'skills/core-two/SKILL.md': skill('core-two', 'Later skill.') });
+  const { dir } = callerRepo(externalLock(core));
+  const externalRepos = { 'jinwon-int/core': core.dir };
+  const lock = overlay.readLock(dir, 'HEAD');
+  const rendered = overlay.renderOverlay(dir, 'HEAD', lock, { externalRepos });
+  const body = rendered.text.toString('utf8');
+  assert.match(body, /^- core-one: Use for core work\.$/m);
+  assert.doesNotMatch(body, /core-two/);
+  assert.match(body, /^- alpha: Use when A happens\.$/m);
+  assert.equal(rendered.catalog.skills, 4);
+  // CLI: sha matches the library render, and needs the checkout
+  const q = quiet();
+  assert.equal(
+    overlay.main(
+      ['sha', '--repo-dir', dir, '--external-repo', `jinwon-int/core=${core.dir}`],
+      q.log
+    ),
+    0
+  );
+  assert.equal(q.lines[0], rendered.sha256);
+  const missing = quiet();
+  assert.equal(overlay.main(['sha', '--repo-dir', dir], missing.log), 2);
+  assert.match(missing.lines.join('\n'), /needs --external-repo jinwon-int\/core=<checkout>/);
+});
+
+test('catalog.external fails closed on a missing commit, bad option or duplicate name', () => {
+  const core = coreRepo();
+  const lock = externalLock({ ...core, sha: 'b'.repeat(40) });
+  const { dir } = callerRepo(lock);
+  assert.throws(
+    () =>
+      overlay.renderOverlay(dir, 'HEAD', overlay.readLock(dir, 'HEAD'), {
+        externalRepos: { 'jinwon-int/core': core.dir },
+      }),
+    /does not have commit/
+  );
+  assert.throws(() => overlay.parseExternalRepos(['no-equals']), /<owner>\/<repo>=<checkout>/);
+  assert.throws(() => overlay.parseExternalRepos(['a/b=x', 'a/b=y']), /given twice/);
+  const dup = coreRepo({ 'skills/alpha/SKILL.md': skill('alpha', 'Same name as the caller.') });
+  const { dir: dir2 } = callerRepo(externalLock(dup));
+  assert.throws(
+    () =>
+      overlay.renderOverlay(dir2, 'HEAD', overlay.readLock(dir2, 'HEAD'), {
+        externalRepos: { 'jinwon-int/core': dup.dir },
+      }),
+    /skill alpha is in both skills and jinwon-int\/core:skills/
+  );
+});

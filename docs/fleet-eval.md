@@ -27,7 +27,7 @@ repository already has (`ajv`, `ajv-formats`).
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
 | 4d | Skill-catalog overlay: lock `catalog`, `catalog` command (see [Skill catalog](#skill-catalog-slice-4d)) | this PR — renderer only; the gated `skill-select` items still carry their own candidate list |
-| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: done (#341) · 4e-2 lock in fleet-skills, 4e-3 private items, 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
+| 4e | fleet-skills wiring — periodic measurement of `main`, not a per-PR model gate (4e-0 owner decision 2026-11-25, [#325](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7153029761)) | 4e-1 `catalog.describeOnly`: done (#341) · 4e-2 lock in fleet-skills: done (fleet-skills#852) · 4e-3 private items: 17 done (fleet-skills#853), `catalog.external` for ccc-node built-in skills in progress · 4e-4 periodic run, 4e-5 informational job: not started ([status 2026-12-07](https://github.com/jinwon-int/agent-olympics/issues/325#issuecomment-7469488043)) |
 | 4f | Enforcement: required check, branch protection, Wiki numbers | ccc-node: done — `fleet-eval-gate` required on `main` since 2026-12-07 10:59 KST (ccc-node#3046, Wiki TM-4826). fleet-skills: no per-PR gate; see [Scope](#scope) |
 | 5 | [Capability set](#capability-set): 35 harder items kept apart from the gated Q-set, with a passing and a failing stub output per item | done (#333), never gated. First measured run 2026-11-25: 34 of 35 items passed 3/3; the one failure was an item defect, fixed as v2 |
 
@@ -281,6 +281,18 @@ hold skills instead:
   is name-only. `nameOnly` and `describeOnly` cannot both be set (the lock is
   refused). A lock without `describeOnly` renders exactly the same bytes as
   before, so existing overlay hashes do not move.
+- `external` (optional, slice 4e-3): skill directories of **other repositories
+  at a pinned commit**, a list of `{ "repo": "<owner>/<repo>", "ref": "<40-hex
+  sha>", "dirs": [...] }` (at most 4). A node installs ccc-node's built-in
+  `skills/` next to the fleet-skills catalog, so the fleet-skills lock lists them
+  here; otherwise items whose answer is a built-in skill would have no right
+  answer in the catalog. The operator passes a checkout that contains the commit:
+  `render|sha --external-repo <owner>/<repo>=<dir>` (repeatable). A missing
+  checkout, a missing commit or a name that is in two sources fails closed. The
+  pinned `ref` is part of the lock, so bumping it is a lock change in its own PR
+  and moves the overlay hash only when the listed skills or descriptions change.
+  `include` / `nameOnly` / `describeOnly` apply to the whole merged list. A lock
+  without `external` renders the same bytes as before.
 
 The renderer appends, after any `overlay` files:
 

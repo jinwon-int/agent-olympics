@@ -3,7 +3,9 @@
  * Fleet evaluation overlay renderer (#325 slice 4a).
  *
  *   node scripts/fleet-eval-overlay.js render --repo-dir <caller checkout> [--ref <git ref>] [--out <file>]
+ *                                             [--external-repo <owner/repo>=<checkout>]...
  *   node scripts/fleet-eval-overlay.js sha    --repo-dir <caller checkout> [--ref <git ref>]
+ *                                             [--external-repo <owner/repo>=<checkout>]...
  *   node scripts/fleet-eval-overlay.js catalog --skills-dir <dir> [--skills-dir <dir>]...
  *                                              [--include <file>] [--name-only <file> | --describe-only <file>]
  *                                              [--out <file>]
@@ -25,6 +27,14 @@
  * skills or to how many of them are listed name-only changes the overlay hash.
  * `catalog` renders the same list from plain directories (an installed skill
  * tree, not a git ref) for operator experiments; it is not bound to a lock.
+ *
+ * `catalog.external` (slice 4e-3) adds skill directories from **another
+ * repository at a pinned commit** — fleet-skills lists ccc-node's built-in
+ * `skills/`, which every node installs next to the fleet catalog. Each entry is
+ * `{ "repo": "<owner>/<repo>", "ref": "<40-hex sha>", "dirs": [...] }`; the
+ * operator passes a checkout that has that commit with
+ * `--external-repo <owner>/<repo>=<dir>`. A missing checkout or commit fails
+ * closed, and a skill name in two sources is an error, as within one repo.
  *
  * Exit codes: 0 ok, 2 usage or input error.
  */
@@ -49,6 +59,7 @@ const CATALOG_INTRO = 'The following skills are available:';
 const SKILL_FILE = 'SKILL.md';
 const SKILL_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_CATALOG_DIRS = 16;
+const MAX_CATALOG_EXTERNAL = 4;
 const MAX_CATALOG_SKILLS = 2000;
 const MAX_DESCRIPTION_CHARS = 1024;
 
@@ -91,13 +102,52 @@ function showAt(repoDir, ref, relPath) {
 /** The catalog keys that name a list file (one skill name per line). */
 const LIST_KEYS = ['include', 'nameOnly', 'describeOnly'];
 
+/** Validate `catalog.external`: other repositories' skill dirs at a pinned commit. */
+function externalProblems(external) {
+  if (!Array.isArray(external) || external.length === 0) {
+    return ['catalog.external must be a non-empty list'];
+  }
+  const problems = [];
+  if (external.length > MAX_CATALOG_EXTERNAL)
+    problems.push('catalog.external lists too many repos');
+  const repos = new Set();
+  for (const src of external) {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) {
+      problems.push('catalog.external entries must be objects');
+      continue;
+    }
+    for (const key of Object.keys(src)) {
+      if (!['repo', 'ref', 'dirs'].includes(key))
+        problems.push(`unknown catalog.external key ${key}`);
+    }
+    if (!REPO_RE.test(src.repo || ''))
+      problems.push('catalog.external repo must be <owner>/<repo>');
+    else if (repos.has(src.repo))
+      problems.push(`catalog.external repo ${src.repo} is listed twice`);
+    repos.add(src.repo);
+    if (!SHA_RE.test(src.ref || '')) problems.push('catalog.external ref must be a 40-hex sha');
+    if (!Array.isArray(src.dirs) || src.dirs.length === 0) {
+      problems.push('catalog.external dirs must be a non-empty list of directories');
+    } else {
+      if (src.dirs.length > MAX_CATALOG_DIRS) problems.push('catalog.external lists too many dirs');
+      const seen = new Set();
+      for (const d of src.dirs) {
+        if (!safeRelPath(d)) problems.push(`catalog.external dir ${JSON.stringify(d)} is not safe`);
+        else if (seen.has(d)) problems.push(`catalog.external dir ${d} is listed twice`);
+        seen.add(d);
+      }
+    }
+  }
+  return problems;
+}
+
 /** Validate the lock's `catalog` object; returns a list of problems. */
 function catalogProblems(catalog) {
   const problems = [];
   if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) {
     return ['catalog is not an object'];
   }
-  const allowed = new Set(['dirs', 'include', 'nameOnly', 'describeOnly']);
+  const allowed = new Set(['dirs', 'include', 'nameOnly', 'describeOnly', 'external']);
   for (const key of Object.keys(catalog)) {
     if (!allowed.has(key)) problems.push(`unknown catalog key ${key}`);
   }
@@ -117,6 +167,7 @@ function catalogProblems(catalog) {
       problems.push(`catalog.${key} must be a safe relative path`);
     }
   }
+  if (catalog.external !== undefined) problems.push(...externalProblems(catalog.external));
   if (catalog.nameOnly !== undefined && catalog.describeOnly !== undefined) {
     problems.push('catalog.nameOnly and catalog.describeOnly cannot both be set');
   }
@@ -280,8 +331,30 @@ function renderCatalog(entries, { include = null, nameOnly = null, describeOnly 
   return { text: Buffer.from(lines.join('\n') + '\n', 'utf8'), skills: names.length, described };
 }
 
+/**
+ * Skills from `catalog.external`: each repo's dirs at its pinned commit, read
+ * from the checkout given for that repo. Entry dirs carry the repo name so a
+ * duplicate across sources says where both copies are.
+ */
+function externalEntries(external, externalRepos) {
+  const entries = [];
+  for (const src of external || []) {
+    const dir = externalRepos[src.repo];
+    if (!dir) {
+      throw new OverlayError(`catalog.external needs --external-repo ${src.repo}=<checkout>`);
+    }
+    if (git(dir, ['cat-file', '-e', `${src.ref}^{commit}`], { allowFail: true }) === null) {
+      throw new OverlayError(`${src.repo} checkout ${dir} does not have commit ${src.ref}`);
+    }
+    for (const e of catalogEntriesAtRef(dir, src.ref, src.dirs)) {
+      entries.push({ ...e, dir: `${src.repo}:${e.dir}` });
+    }
+  }
+  return entries;
+}
+
 /** The lock's catalog at `ref`, with its optional list files read from the same ref. */
-function renderLockCatalog(repoDir, ref, catalog) {
+function renderLockCatalog(repoDir, ref, catalog, externalRepos = {}) {
   const lists = {};
   for (const key of LIST_KEYS) {
     if (catalog[key] === undefined) continue;
@@ -290,7 +363,9 @@ function renderLockCatalog(repoDir, ref, catalog) {
       throw new OverlayError(`catalog.${key} ${catalog[key]} does not exist at ${ref}`);
     lists[key] = parseNameList(raw, catalog[key]);
   }
-  return renderCatalog(catalogEntriesAtRef(repoDir, ref, catalog.dirs), lists);
+  const entries = catalogEntriesAtRef(repoDir, ref, catalog.dirs);
+  entries.push(...externalEntries(catalog.external, externalRepos));
+  return renderCatalog(entries, lists);
 }
 
 /** Validate a parsed lock object; returns a list of problems (empty when valid). */
@@ -351,7 +426,7 @@ function readLock(repoDir, ref) {
  * in lock order; the lock's skill catalog, when it has one, comes last.
  * Returns { text: Buffer, sha256, files, catalog }.
  */
-function renderOverlay(repoDir, ref, lock) {
+function renderOverlay(repoDir, ref, lock, { externalRepos = {} } = {}) {
   const parts = [];
   const files = lock.overlay || [];
   for (const rel of files) {
@@ -363,7 +438,7 @@ function renderOverlay(repoDir, ref, lock) {
   }
   let catalog = null;
   if (lock.catalog) {
-    const rendered = renderLockCatalog(repoDir, ref, lock.catalog);
+    const rendered = renderLockCatalog(repoDir, ref, lock.catalog, externalRepos);
     parts.push(rendered.text);
     catalog = { skills: rendered.skills, described: rendered.described };
   }
@@ -375,7 +450,7 @@ function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-const REPEATABLE = new Set(['skills-dir']);
+const REPEATABLE = new Set(['skills-dir', 'external-repo']);
 
 function parseArgs(argv) {
   const opts = {};
@@ -407,6 +482,24 @@ function readListFile(file) {
   return parseNameList(raw, file);
 }
 
+/** `--external-repo <owner>/<repo>=<dir>` (repeatable) → { repo: absolute dir }. */
+function parseExternalRepos(values) {
+  const map = {};
+  for (const value of values || []) {
+    const eq = value.indexOf('=');
+    const repo = eq > 0 ? value.slice(0, eq) : '';
+    const dir = eq > 0 ? value.slice(eq + 1) : '';
+    if (!REPO_RE.test(repo) || !dir) {
+      throw new OverlayError(
+        `--external-repo must be <owner>/<repo>=<checkout>, got ${JSON.stringify(value)}`
+      );
+    }
+    if (map[repo]) throw new OverlayError(`--external-repo ${repo} is given twice`);
+    map[repo] = path.resolve(dir);
+  }
+  return map;
+}
+
 /** `catalog`: the skill list from plain directories, for operator experiments. */
 function catalogCommand(opts, log) {
   const dirs = opts['skills-dir'];
@@ -432,8 +525,8 @@ function main(argv = process.argv.slice(2), log = console.log) {
   try {
     const opts = parseArgs(rest);
     const allowedFor = {
-      render: ['repo-dir', 'ref', 'out'],
-      sha: ['repo-dir', 'ref'],
+      render: ['repo-dir', 'ref', 'out', 'external-repo'],
+      sha: ['repo-dir', 'ref', 'external-repo'],
       catalog: ['skills-dir', 'include', 'name-only', 'describe-only', 'out'],
     };
     const allowed = allowedFor[command];
@@ -451,7 +544,9 @@ function main(argv = process.argv.slice(2), log = console.log) {
     const ref = opts.ref || 'HEAD';
     const lock = readLock(repoDir, ref);
     if (!lock) throw new OverlayError(`${LOCK_PATH} does not exist at ${ref}`);
-    const overlay = renderOverlay(repoDir, ref, lock);
+    const overlay = renderOverlay(repoDir, ref, lock, {
+      externalRepos: parseExternalRepos(opts['external-repo']),
+    });
     if (command === 'sha') {
       log(overlay.sha256);
       return 0;
@@ -481,6 +576,8 @@ module.exports = {
   showAt,
   git,
   lockProblems,
+  externalProblems,
+  parseExternalRepos,
   readLock,
   renderOverlay,
   skillDescription,
