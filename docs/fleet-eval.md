@@ -48,6 +48,9 @@ scripts/validate-fleet-eval.js # schema + cross-field validation (npm test, make
 scripts/fleet-eval.js          # runner (run) and gate (gate)
 scripts/fleet-eval-overlay.js  # caller overlay renderer (render, sha, catalog)
 scripts/fleet-eval-ci.js       # caller CI check: find runs, check binding, gate
+scripts/operator/              # operator helpers — the only path that calls a model, never run in CI
+  claude-overlay-lane.sh       #   lane wrapper: claude -p --safe-mode + the overlay, tools/hooks/MCP off
+  fleet-eval-pr.sh             #   record a run for a caller PR (or any ref) and self-check it
 ```
 
 ## Q-set item
@@ -388,6 +391,48 @@ The workflow-level `paths:` filter is deliberately not used: once the check is
 required, a skipped workflow would leave its context unreported. The job always
 runs and reports `not_applicable` itself.
 
+### Operator helpers
+
+Recording a run is the one step that calls a model, and it only happens on an
+operator node. The two helpers live in `scripts/operator/` so every recording
+node runs the same code:
+
+```
+scripts/operator/fleet-eval-pr.sh --repo <owner/repo> --pr <n> [--suffix s] [--push] [--dry-run]
+scripts/operator/fleet-eval-pr.sh --clone <dir> --ref <ref> --out <dir> [--suffix s] [--adapter stub] [--dry-run]
+```
+
+- **PR mode** measures the PR's merge ref (the commit CI gates), commits the
+  body-free run file in a worktree and runs `fleet-eval-ci.js` on it. `--push`
+  pushes only when the PR author is the local `gh` account — pushing to another
+  account's PR would leave nobody able to approve it under
+  `require_last_push_approval`. External and closed PRs are refused.
+- **Ref mode** measures any ref of a local clone and writes to `--out` without
+  committing: baselines, A/A runs, and the cross-node check below.
+  `--adapter stub` exercises the path without a model; a stub run is never a
+  measurement and must never be committed.
+- The helper checks out the lock's `agentOlympics` commit and runs the lane
+  wrapper **from that commit** when it has one (`wrapper … (pinned)` in the
+  output), so the lock pins the lane as well as the runner and the Q-set. A lock
+  that predates this directory falls back to the copy next to the helper;
+  `FLEET_EVAL_LANE_WRAPPER` overrides both.
+- Nothing is node-specific: the work area defaults to
+  `~/.claude/state/fleet-eval`, clones to `~/work/jinwon-int/`, and
+  `FLEET_EVAL_STATE`, `FLEET_EVAL_AO_CLONE`, `FLEET_EVAL_CLONE_ROOT`,
+  `FLEET_EVAL_MODEL` and `FLEET_EVAL_NODE` (the name in the run commit message)
+  change them. No secret is read or passed; auth is the `claude` and `gh` CLIs'
+  own.
+- A model run prints the `claude` CLI version (`cli …`). **Adding a recording
+  node**: install nothing but a clone of this repository and of the caller, then
+  check in order — `--dry-run` on the caller's `main` prints the overlay hash of
+  the newest `main` run; a `--adapter stub` run completes; a ref-mode run of
+  `main` passes `gate` against the newest `main` run of the first node
+  (tolerance 0, a cross-node A/A). Repeat the last check when the two nodes'
+  CLI versions differ.
+
+`test/fleet-eval-operator.test.js` covers both helpers with a fake `claude` and
+the stub adapter (no model, no network).
+
 ## Enforcement (slice 4f)
 
 Design only. Nothing here changes a workflow or branch protection; each step
@@ -505,11 +550,14 @@ not require yet; the drift report shows that as missing until step 2.
 
 ### Risks
 
-- **One recording node.** The overlay lane wrapper and `fleet-eval-pr.sh` exist
-  only on the operator node `yukson` (`~/.claude/state/fleet-eval/`); no other
-  node has them (checked 2026-12-07 on seoseo, gwakga, soonwook). While that
-  node is down, every overlay PR waits. Installing the lane on a second node is
-  a follow-up, not a precondition.
+- **One recording node.** Until 2026-12-07 the overlay lane wrapper and
+  `fleet-eval-pr.sh` existed only as node-local files on the operator node
+  `yukson` (`~/.claude/state/fleet-eval/`; checked that day on seoseo, gwakga,
+  soonwook). They are now tracked in `scripts/operator/` ("Operator helpers"),
+  but `yukson` is still the only node that records: while it is down, every
+  overlay PR waits. A second recording node is planned (owner decision
+  2026-12-07) and counts only after the cross-node A/A passes; `yukson` moving
+  from its node-local copy to the tracked helpers is a separate step.
 - **Unsigned runs.** Enforcement makes a committed run the way to pass. The
   trust boundary is unchanged (fleet accounts push, external PRs need owner
   approval); signing stays a separate approved task.
