@@ -534,10 +534,10 @@ test("catalog.external adds the other repo's skills at its pinned commit", () =>
   const externalRepos = { 'jinwon-int/core': core.dir };
   const lock = overlay.readLock(dir, 'HEAD');
   const rendered = overlay.renderOverlay(dir, 'HEAD', lock, { externalRepos });
-  const text = rendered.text.toString('utf8');
-  assert.match(text, /^- core-one: Use for core work\.$/m);
-  assert.doesNotMatch(text, /core-two/);
-  assert.match(text, /^- alpha: Use when A happens\.$/m);
+  const body = rendered.text.toString('utf8');
+  assert.match(body, /^- core-one: Use for core work\.$/m);
+  assert.doesNotMatch(body, /core-two/);
+  assert.match(body, /^- alpha: Use when A happens\.$/m);
   assert.equal(rendered.catalog.skills, 4);
   // CLI: sha matches the library render, and needs the checkout
   const q = quiet();
