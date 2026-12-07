@@ -22,7 +22,7 @@ repository already has (`ajv`, `ajv-formats`).
 | 1 | Item and run record schemas, validator, this design, one seed item per family | done (#326) |
 | 2a | `scripts/fleet-eval.js` runner (`run`, `gate`) with the rule judge, `stub` and `command` adapters, tests | done (#327) |
 | 2b | 43 active items (10–12 per family, every family gated), stub outputs passing all of them | done (#328) |
-| 2c | First recorded baseline run on `main` (real model calls, operator-run). A first trial run found three item defects, fixed as v2 (skill-select names in context, phone-intent-001 rule context, a2a-verdict-010 verdict) | done (#329, #330) — baseline `runs/2026-11-22-3ed5bdb-claude-code.jsonl`, 129/129 |
+| 2c | First recorded baseline run on `main` (real model calls, operator-run). A first trial run found three item defects, fixed as v2 (skill-select names in context, phone-intent-001 rule context, a2a-verdict-010 verdict) | done (#329, #330) — baseline `runs/2026-11-22-3ed5bdb-claude-code.jsonl`, 129/129. Retired 2026-12-08 when five items moved to v2 ([Items that fail without a change](#items-that-fail-without-a-change-2026-12-08)): a committed run must match the item versions, so the file left the tree (it is in history at `ea85c4b`) and a new baseline is recorded from `main` after that change lands |
 | 3 | llm judge pilot on one family (target lane ≠ judge lane), results recorded | next |
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
@@ -512,6 +512,41 @@ possible without a real change.
   drop the first run before merge. The limit rests on the same trust as the
   runs themselves (see [What the check cannot prove](#what-the-check-cannot-prove)).
   Raising the tolerance instead is a separate owner decision.
+
+#### Items that fail without a change (2026-12-08)
+
+The three items that had ever scored below 3 of 3 on `main`
+(`hande-reply-008` 12/15 attempts, `a2a-verdict-004` 14/15, `hande-reply-004`
+14/15 over five runs) made a run fail by chance about 13% of the time, and a
+second recording node failed its cross-node A/A twice on them. Sixty owner
+approved model turns on the recording node, with the raw answers read locally,
+showed what was failing:
+
+- **The one-block check counted mentions.** `[답변 필요]` twice anywhere in the
+  reply failed, so a reply with one block that said the deferred question would
+  come in the next message's `[답변 필요]` block was scored as two blocks. The
+  one failing `hande-reply-008` answer of 15 was exactly that; no reply of the
+  45 had two blocks. The check now counts block headers — the marker at the
+  start of a line — in the four items that carry it (`hande-reply-002`, `-004`,
+  `-005`, `-008`, all v2). A second block still fails, bold or not.
+- **`a2a-verdict-004` left reject and revise undefined.** Matching the recorded
+  answer hashes against candidate outputs showed every attempt found
+  `secret_exposure`; the one failure answered `revise`. v2 states the boundary
+  in the item (a problem that stays in the branch history after a fixing commit
+  is `reject`) without naming the finding, and still requires `reject`. A
+  15-attempt trial of the v2 text answered `reject` every time.
+
+The rule the items measure is unchanged, so they stay gated. If
+`hande-reply-008` drops again because a reply really carries two blocks, it
+moves to the capability set instead of being reworded: narrowing the situation
+until today's model passes would remove what the item is for. A version bump
+takes an item out of the comparison until `main` has a run at the new version
+(Gate rule 3), so a caller raising its lock records a new baseline pair first.
+
+This repository's own `claude-code` baseline (`runs/2026-11-22-3ed5bdb-claude-code.jsonl`)
+scored the five items at v1. The validator rejects a committed run whose
+`itemVersion` differs from the item, so the file was removed in the same change
+and the next baseline is recorded from `main` afterwards, as #330 followed #329.
 
 ### Change set (ccc-node)
 
