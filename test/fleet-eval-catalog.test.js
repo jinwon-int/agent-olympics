@@ -163,6 +163,21 @@ test('renderCatalog lists skills sorted by name, name-only when asked or undescr
   assert.match(some.text.toString('utf8'), /\n\n- alpha: A\.\n- gamma\n$/);
   assert.deepEqual([some.skills, some.described], [2, 1]);
 
+  const core = overlay.renderCatalog(ENTRIES, { describeOnly: ['beta'] });
+  assert.match(core.text.toString('utf8'), /\n\n- alpha\n- beta: B\.\n- gamma\n$/);
+  assert.deepEqual([core.skills, core.described], [3, 1]);
+
+  const coreSome = overlay.renderCatalog(ENTRIES, {
+    include: ['alpha', 'gamma'],
+    describeOnly: ['gamma'],
+  });
+  assert.match(coreSome.text.toString('utf8'), /\n\n- alpha\n- gamma\n$/, 'undescribed stays bare');
+  assert.deepEqual([coreSome.skills, coreSome.described], [2, 0]);
+
+  const noneDescribed = overlay.renderCatalog(ENTRIES, { describeOnly: [] });
+  assert.match(noneDescribed.text.toString('utf8'), /\n\n- alpha\n- beta\n- gamma\n$/);
+  assert.equal(noneDescribed.described, 0, 'an empty describeOnly list means every skill bare');
+
   const reordered = overlay.renderCatalog([...ENTRIES].reverse());
   assert.ok(reordered.text.equals(all.text), 'input order does not change the text');
 });
@@ -172,6 +187,12 @@ test('renderCatalog refuses unknown names, duplicates and an empty catalog', () 
   assert.throws(r({ include: ['alpha', 'nope'] }), /include names nope/);
   assert.throws(r({ nameOnly: ['nope'] }), /nameOnly names nope/);
   assert.throws(r({ include: ['alpha'], nameOnly: ['beta'] }), /nameOnly names beta/);
+  assert.throws(r({ describeOnly: ['nope'] }), /describeOnly names nope/);
+  assert.throws(r({ include: ['alpha'], describeOnly: ['beta'] }), /describeOnly names beta/);
+  assert.throws(
+    r({ nameOnly: ['alpha'], describeOnly: ['beta'] }),
+    /nameOnly and describeOnly cannot both be set/
+  );
   assert.throws(r({ include: [] }), /no skills/);
   assert.throws(() => overlay.renderCatalog([]), /no skills/);
   assert.throws(
@@ -191,6 +212,16 @@ test('lock accepts a catalog, alone or with files, and refuses a malformed one',
     bad({ catalog: { dirs: ['a', 'b/c'], include: 'eval/in.txt', nameOnly: 'eval/bare.txt' } }),
     []
   );
+  assert.deepEqual(
+    bad({ catalog: { dirs: ['a'], include: 'eval/in.txt', describeOnly: 'eval/core.txt' } }),
+    []
+  );
+  assert.ok(
+    bad({
+      catalog: { dirs: ['a'], nameOnly: 'eval/bare.txt', describeOnly: 'eval/core.txt' },
+    }).some((p) => /cannot both be set/.test(p)),
+    'nameOnly with describeOnly'
+  );
   assert.ok(
     bad({ catalog: undefined }).some((p) => /overlay must be/.test(p)),
     'neither'
@@ -208,6 +239,7 @@ test('lock accepts a catalog, alone or with files, and refuses a malformed one',
     { dirs: ['a', 'a'] },
     { dirs: ['a'], include: '../in.txt' },
     { dirs: ['a'], nameOnly: 7 },
+    { dirs: ['a'], describeOnly: '../core.txt' },
     { dirs: ['a'], extra: true },
     { dirs: Array.from({ length: 17 }, (_, i) => `d${i}`) },
   ]) {
@@ -266,6 +298,21 @@ test('catalog overlay hash follows descriptions, the skill set and the list file
   assert.match(text(bare), /\n- beta\n/);
   assert.deepEqual(bare.catalog, { skills: 4, described: 2 });
 
+  const core = { ...LOCK, catalog: { dirs: ['skills'], describeOnly: 'eval/core.txt' } };
+  commit(dir, {
+    'eval/fleet-eval.lock.json': JSON.stringify(core),
+    'eval/core.txt': '# only these keep a description\nalpha\n',
+  });
+  const described = render(dir);
+  assert.match(text(described), /\n- alpha: Use when A happens, v2\.\n- beta\n/);
+  assert.deepEqual(described.catalog, { skills: 4, described: 1 });
+  commit(dir, { 'skills/epsilon/SKILL.md': skill('epsilon', 'Use when E happens.') });
+  const grown = render(dir);
+  assert.match(text(grown), /\n- epsilon\n/, 'a new skill starts name-only');
+  assert.deepEqual(grown.catalog, { skills: 5, described: 1 });
+  commit(dir, { 'eval/core.txt': 'alpha\nepsilon\n' });
+  assert.notEqual(render(dir).sha256, grown.sha256, 'the describeOnly list is part of the hash');
+
   const picked = { ...LOCK, catalog: { dirs: ['skills'], include: 'eval/in.txt' } };
   commit(dir, {
     'eval/fleet-eval.lock.json': JSON.stringify(picked),
@@ -319,6 +366,16 @@ test('catalog overlay fails closed on a missing dir, list file or listed name', 
     { dirs: ['skills'], include: 'eval/in.txt' },
     { 'eval/in.txt': '# nothing\n' },
     /no skills/
+  );
+  fails(
+    { dirs: ['skills'], describeOnly: 'eval/core.txt' },
+    {},
+    /catalog\.describeOnly eval\/core\.txt does not exist/
+  );
+  fails(
+    { dirs: ['skills'], describeOnly: 'eval/core.txt' },
+    { 'eval/core.txt': 'alpha\nretired-skill\n' },
+    /describeOnly names retired-skill/
   );
   const { dir } = callerRepo();
   assert.throws(
@@ -405,6 +462,20 @@ test('catalog command renders installed skill dirs, with include and name-only l
   ];
   assert.equal(run([...args, ...lists, '--out', picked]).code, 0);
   assert.match(fs.readFileSync(picked, 'utf8'), /\n\n- alpha: Use when A happens\.\n- beta\n$/);
+
+  const coreOut = path.join(root, 'core.md');
+  const coreArgs = ['--describe-only', path.join(root, 'lists', 'bare.txt')];
+  assert.equal(run([...args, ...coreArgs, '--out', coreOut]).code, 0);
+  assert.equal(
+    fs.readFileSync(coreOut, 'utf8'),
+    '<!-- fleet-eval catalog v1 -->\nThe following skills are available:\n\n' +
+      '- alpha\n- beta: Use when B happens.\n- delta\n- gamma\n'
+  );
+  assert.equal(
+    run([...args, ...coreArgs, '--name-only', path.join(root, 'lists', 'bare.txt')]).code,
+    2,
+    'describe-only with name-only'
+  );
 
   assert.equal(run([]).code, 2, 'needs --skills-dir');
   assert.equal(run(['--skills-dir', path.join(root, 'missing')]).code, 2);
