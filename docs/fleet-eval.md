@@ -22,7 +22,7 @@ repository already has (`ajv`, `ajv-formats`).
 | 1 | Item and run record schemas, validator, this design, one seed item per family | done (#326) |
 | 2a | `scripts/fleet-eval.js` runner (`run`, `gate`) with the rule judge, `stub` and `command` adapters, tests | done (#327) |
 | 2b | 43 active items (10–12 per family, every family gated), stub outputs passing all of them | done (#328) |
-| 2c | First recorded baseline run on `main` (real model calls, operator-run). A first trial run found three item defects, fixed as v2 (skill-select names in context, phone-intent-001 rule context, a2a-verdict-010 verdict) | done (#329, #330) — baseline `runs/2026-11-22-3ed5bdb-claude-code.jsonl`, 129/129. Retired 2026-12-08 when five items moved to v2 ([Items that fail without a change](#items-that-fail-without-a-change-2026-12-08)): a committed run must match the item versions, so the file left the tree (it is in history at `ea85c4b`) and a new baseline is recorded from `main` after that change lands |
+| 2c | First recorded baseline run on `main` (real model calls, operator-run). A first trial run found three item defects, fixed as v2 (skill-select names in context, phone-intent-001 rule context, a2a-verdict-010 verdict) | done (#329, #330) — baseline `runs/2026-11-22-3ed5bdb-claude-code.jsonl`, 129/129. Retired 2026-12-08 when five items moved to v2 ([Items that fail without a change](#items-that-fail-without-a-change-2026-12-08)): a committed run must match the item versions, so the file left the tree (it is in history at `ea85c4b`). Current baseline: `runs/2026-12-07-9610181-claude-code.jsonl`, 129/129 |
 | 3 | llm judge pilot on one family (target lane ≠ judge lane), results recorded | next |
 | 4a | Caller-gate pieces in this repo: run `subject`, overlay renderer, caller CI check (see [Caller gate](#caller-gate-slice-4)) | this PR |
 | 4b–4c | Overlay lane wrapper on the operator node, ccc-node wiring | done (operator node, ccc-node#2869) |
@@ -547,6 +547,10 @@ This repository's own `claude-code` baseline (`runs/2026-11-22-3ed5bdb-claude-co
 scored the five items at v1. The validator rejects a committed run whose
 `itemVersion` differs from the item, so the file was removed in the same change
 and the next baseline is recorded from `main` afterwards, as #330 followed #329.
+
+That baseline is `runs/2026-12-07-9610181-claude-code.jsonl`: lane
+`claude-code`, model `claude-opus-5-5`, items at `9610181`, 129 attempts, no
+errors, every item 3 of 3 — the five v2 items included.
 
 ### Change set (ccc-node)
 
