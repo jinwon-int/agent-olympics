@@ -74,6 +74,10 @@ later regression is undone by reverting that pull request alone.
 **C6 — Contamination and rotation.** A test proves that the proposal step's inputs exclude the
 validation location. Validation items are replaced when exposure is suspected or after a fixed
 period; an item moved to tuning is replaced by a new one, so the validation count does not shrink.
+The check is `scripts/lib/loop-proposal-inputs.js` (test: `test/loop-proposal-inputs.test.js`): an input
+list is rejected when an input resolves inside a validation root or contains one, is a copy of a
+published validation file (fingerprint), or — on the evaluation node, where the items are — contains a
+validation query verbatim. Missing inputs fail closed. Violations name inputs and reasons only.
 
 **Not for loops.** Deployment and rollout, broker settings, security policy and credentials are never
 loop targets: a wrong kept edit costs too much there, and each change already needs its own approval.
