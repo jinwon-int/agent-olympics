@@ -70,6 +70,9 @@ target it first needs harder items.
 (pull request), before and after scores per bound evaluation, bands, verdict, time, and the published
 fingerprint of the validation items used (decision 1). Every kept edit is one pull request, so a
 later regression is undone by reverting that pull request alone.
+The ledger lives in this repository at `results/improvement-loop/<loop>.jsonl`, one JSON line per
+edit (kept or dropped), checked by `test/improvement-loop-ledger.test.js`. It carries aggregates and
+the validation fingerprint only, never validation items.
 
 **C6 — Contamination and rotation.** A test proves that the proposal step's inputs exclude the
 validation location. Validation items are replaced when exposure is suspected or after a fixed
