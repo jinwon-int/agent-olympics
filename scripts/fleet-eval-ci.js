@@ -3,10 +3,13 @@
  * Caller-side gate check for fleet evaluation (#325 slice 4a).
  *
  *   node <agent-olympics>/scripts/fleet-eval-ci.js --repo-dir <caller checkout> \
- *     --base <base sha> --head <checked-out sha> [--json] [--qset-dir <dir>]
+ *     --base <base sha> --head <checked-out sha> [--json]
+ *     [--qset-dir <dir> | --qset-manifest <qset-manifest.json>]
  *
  * Runs in the caller's CI (ccc-node, fleet-skills) from an agent-olympics
- * checkout pinned by the caller's `eval/fleet-eval.lock.json`. It never calls a
+ * checkout pinned by the caller's `eval/fleet-eval.lock.json`, or from a CI
+ * bundle committed into the caller (scripts/fleet-eval-ci-bundle.js; then the
+ * Q-set is read from the body-free `--qset-manifest`). It never calls a
  * model and needs no secret: an operator node records the candidate run and
  * commits the body-free run file to the PR; this check only finds the runs and
  * compares them with `gate`.
@@ -32,6 +35,7 @@
 const path = require('path');
 const { compileSchemas, runProblems } = require('./validate-fleet-eval');
 const { loadQset, gate, UsageError } = require('./fleet-eval');
+const { loadQsetManifest, BundleError } = require('./fleet-eval-ci-bundle');
 const {
   LOCK_PATH,
   OverlayError,
@@ -294,17 +298,21 @@ function main(argv = process.argv.slice(2), log = console.log) {
   try {
     const opts = parseArgs(argv);
     for (const key of Object.keys(opts)) {
-      if (!['repo-dir', 'base', 'head', 'json', 'qset-dir'].includes(key)) {
+      if (!['repo-dir', 'base', 'head', 'json', 'qset-dir', 'qset-manifest'].includes(key)) {
         throw new CiInputError(`unknown option --${key}`);
       }
     }
     for (const key of ['repo-dir', 'base', 'head']) {
       if (!opts[key]) throw new CiInputError(`--${key} is required`);
     }
+    if (opts['qset-dir'] && opts['qset-manifest']) {
+      throw new CiInputError('--qset-dir and --qset-manifest are mutually exclusive');
+    }
     const schemas = compileSchemas();
-    const items = opts['qset-dir']
-      ? loadQset(opts['qset-dir'], schemas)
-      : loadQset(undefined, schemas);
+    let items;
+    if (opts['qset-manifest']) items = loadQsetManifest(path.resolve(opts['qset-manifest']));
+    else if (opts['qset-dir']) items = loadQset(opts['qset-dir'], schemas);
+    else items = loadQset(undefined, schemas);
     const report = ciCheck({
       repoDir: path.resolve(opts['repo-dir']),
       base: opts.base,
@@ -318,6 +326,7 @@ function main(argv = process.argv.slice(2), log = console.log) {
   } catch (err) {
     if (!(
       err instanceof CiInputError ||
+      err instanceof BundleError ||
       err instanceof OverlayError ||
       err instanceof UsageError
     )) {

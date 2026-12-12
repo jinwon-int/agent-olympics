@@ -231,7 +231,8 @@ files instead and binds the run to them.
 
 Paths are repository-relative (no `..`, no absolute path, no backslash).
 Unknown keys are refused. A lock names files (`overlay`), a skill catalog
-(`catalog`, below) or both; one of the two is required.
+(`catalog`, below) or both; one of the two is required. A caller that runs the
+check from a committed CI bundle adds `bundleSha256` (see "CI bundle" below).
 
 ### Overlay
 
@@ -379,6 +380,39 @@ to an overlay file makes an older run stale, as it should).
 - Every added run is schema-checked, must use one `runId` equal to its file
   name, one lane and one subject, and records scored on the current item
   version must pass the validator's cross-field rules.
+
+### CI bundle (no checkout of this repository)
+
+The checkout above only works while this repository is public. A caller can
+instead commit a **CI bundle** — exported from one commit of this repository —
+and run the check from it (ccc-node#3124):
+
+```
+node scripts/fleet-eval-ci-bundle.js export --out <caller>/eval/fleet-eval/bundle [--ref <commit>] [--replace]
+node <bundle>/scripts/fleet-eval-ci.js --qset-manifest <bundle>/qset-manifest.json \
+  --repo-dir . --base <base sha> --head <checked-out sha>
+```
+
+- **Contents**: the check's modules (`fleet-eval-ci.js`, `fleet-eval-ci-bundle.js`,
+  `fleet-eval.js`, `fleet-eval-overlay.js`, `validate-fleet-eval.js`,
+  `lib/secret-patterns.js`), the two record schemas, `qset-manifest.json`,
+  a `package.json` / `package-lock.json` pruned from this commit's lock to the
+  runtime dependencies (`ajv`, `ajv-formats`, `js-yaml`; exact versions and
+  integrity, no network at export), and `BUNDLE.json` (source commit, per-file
+  sha256). Every file is read from git at `--ref`, never from the working tree.
+- **No item body**: the manifest holds, per item, only what the CI path reads —
+  `id`, `family`, `status`, `version`, `judge`, the rule-check `op` names — and
+  the sha256 of the item record. Prompts, context and check values stay here.
+  `test/fleet-eval-ci.test.js` runs every caller-check case with both the full
+  Q-set and the manifest and requires the same report or the same error.
+- **Digest**: `(cd <bundle> && find . -type f -print | LC_ALL=C sort | xargs sha256sum) | sha256sum`
+  (also `fleet-eval-ci-bundle.js digest --dir <bundle>`). The caller pins it in
+  its lock as the optional key `bundleSha256` and verifies it with coreutils
+  **before** `npm ci` and before running any bundled code.
+- **Updating**: re-export at the new commit with `--replace` (it only replaces a
+  directory that holds `BUNDLE.json`) and update the pin and the digest in the
+  same caller PR. The lock's `agentOlympics` commit is not compared with the
+  run records' `qsetCommit`, so moving the pin does not invalidate runs.
 
 ### What the check cannot prove
 

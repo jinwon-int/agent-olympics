@@ -19,12 +19,20 @@ const {
 } = require('../scripts/fleet-eval.js');
 const overlay = require('../scripts/fleet-eval-overlay.js');
 const { ciCheck, main: ciMain } = require('../scripts/fleet-eval-ci.js');
+const bundle = require('../scripts/fleet-eval-ci-bundle.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const STUB_PASS = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'fixtures', 'fleet-eval', 'stub', 'seed-pass.json'), 'utf8')
 );
 const items = loadQset();
+// The CI bundle (ccc-node#3124) reads a body-free manifest instead of the Q-set;
+// every check below must give the same report with either (see check()).
+const manifestItems = (() => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fleet-eval-manifest-')), 'm.json');
+  fs.writeFileSync(file, JSON.stringify(bundle.buildManifest(items, 'a'.repeat(40))));
+  return bundle.loadQsetManifest(file);
+})();
 const NODE = process.execPath;
 const REPO = 'jinwon-int/caller';
 const LANE = 'claude-code-overlay';
@@ -112,7 +120,25 @@ async function runFile(sha, opts) {
 }
 
 function check(dir, base, head = 'HEAD') {
-  return ciCheck({ repoDir: dir, base, head: sh(dir, ['rev-parse', head]), items });
+  const args = { repoDir: dir, base, head: sh(dir, ['rev-parse', head]) };
+  const outcome = (qset) => {
+    try {
+      return { report: ciCheck({ ...args, items: qset }) };
+    } catch (err) {
+      return { error: err };
+    }
+  };
+  const full = outcome(items);
+  const viaManifest = outcome(manifestItems);
+  assert.deepEqual(
+    viaManifest.error
+      ? [viaManifest.error.constructor.name, viaManifest.error.message]
+      : viaManifest,
+    full.error ? [full.error.constructor.name, full.error.message] : full,
+    'manifest mode gives the same report or the same error as the full Q-set'
+  );
+  if (full.error) throw full.error;
+  return full.report;
 }
 
 const ONE_FAILS = { ...STUB_PASS, 'phone-intent-003': { error: 'adapter_error' } };
@@ -149,6 +175,8 @@ test('overlay lock rejects unsafe paths, unknown keys and bad refs', () => {
   assert.ok(bad({ runsDir: '../runs' }).length > 0);
   assert.ok(bad({ extra: 1 }).some((p) => /unknown key/.test(p)));
   assert.ok(bad({ agentOlympics: 'ea85c4b' }).length > 0, 'the pin is a full sha');
+  assert.deepEqual(bad({ bundleSha256: 'c'.repeat(64) }), [], 'a CI bundle digest is allowed');
+  assert.ok(bad({ bundleSha256: 'c'.repeat(63) }).some((p) => /bundleSha256/.test(p)));
   assert.equal(overlay.safeRef('--output=/tmp/x'), false);
   assert.equal(overlay.safeRef('HEAD~1'), true);
 
