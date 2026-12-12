@@ -380,8 +380,13 @@ function lockProblems(lock) {
     'overlay',
     'catalog',
     'runsDir',
+    'bundleSha256',
   ]);
   for (const key of Object.keys(lock)) if (!allowed.has(key)) problems.push(`unknown key ${key}`);
+  // Optional: digest of a committed CI bundle (docs/fleet-eval.md "CI bundle").
+  if (lock.bundleSha256 !== undefined && !/^[0-9a-f]{64}$/.test(lock.bundleSha256)) {
+    problems.push('bundleSha256 must be a 64-hex sha256');
+  }
   if (lock.schemaVersion !== LOCK_SCHEMA) problems.push(`schemaVersion must be ${LOCK_SCHEMA}`);
   if (!SHA_RE.test(lock.agentOlympics || '')) problems.push('agentOlympics must be a 40-hex sha');
   if (!REPO_RE.test(lock.repo || '')) problems.push('repo must be <owner>/<repo>');
